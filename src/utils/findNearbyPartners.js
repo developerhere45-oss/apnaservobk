@@ -107,7 +107,11 @@ async function geoCandidates(filter, latitude, longitude, radiusKm) {
     });
   } catch (error) {
     // A manual distance pass keeps matching correct while a missing geo index is repaired.
-    return Partner.find(filter);
+    const nearby = [];
+    for await (const partner of Partner.find(filter).cursor({ batchSize: 128 })) {
+      if (partnerDistance(partner, latitude, longitude) <= maxDistance) nearby.push(partner);
+    }
+    return nearby;
   }
 }
 
@@ -121,9 +125,11 @@ async function findNearbyPartnersWithMeta({ serviceCategory, city, lat, lng, rad
     const latitude = Number(lat);
     const longitude = Number(lng);
     const steps = radiusStepsKm(radiusKm);
+    const outerRadius = Math.max(...steps);
+    const candidates = partnersForRequestedService(await geoCandidates(filter, latitude, longitude, outerRadius), category);
+    const sorted = partnersWithinRadius(candidates, latitude, longitude, outerRadius);
     for (const stepKm of steps) {
-      const candidates = partnersForRequestedService(await geoCandidates(filter, latitude, longitude, stepKm), category);
-      const matches = partnersWithinRadius(candidates, latitude, longitude, stepKm);
+      const matches = sorted.filter((entry) => entry.distanceMeters <= stepKm * 1000);
       if (matches.length) {
         return {
           partners: matches.map((entry) => entry.partner),
