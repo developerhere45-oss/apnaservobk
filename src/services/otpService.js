@@ -30,7 +30,7 @@ function generateOtp() {
 }
 
 function msg91Authkey() {
-  return String(process.env.MSG91_AUTHKEY || process.env.MSG91_AUTH_KEY || "").trim();
+  return String(process.env.MSG91_AUTH_KEY || process.env.MSG91_AUTHKEY || "").trim();
 }
 
 function msg91TokenAuth() {
@@ -46,8 +46,12 @@ function msg91WidgetId() {
   return String(process.env.MSG91_WIDGET_ID || process.env.MSG91_WIDGETID || "").trim();
 }
 
+function msg91TemplateId() {
+  return String(process.env.MSG91_TEMPLATE_ID || "").trim();
+}
+
 function msg91Configured() {
-  return Boolean(msg91WidgetId() && (msg91TokenAuth() || msg91Authkey()));
+  return Boolean(msg91TemplateId() && msg91Authkey());
 }
 
 function otpStatus() {
@@ -55,7 +59,9 @@ function otpStatus() {
   const tokenAuth = msg91TokenAuth();
   const widgetId = msg91WidgetId();
   return {
-    configured: Boolean(widgetId && (tokenAuth || authkey)),
+    configured: msg91Configured(),
+    provider: "msg91_template",
+    templateIdPresent: Boolean(msg91TemplateId()),
     authkeyPresent: Boolean(authkey),
     tokenAuthPresent: Boolean(tokenAuth),
     effectiveWidgetCredential: tokenAuth ? "tokenAuth" : authkey ? "authkey-compatibility" : null,
@@ -66,8 +72,8 @@ function otpStatus() {
     tokenAuthLength: tokenAuth.length,
     tokenAuthLooksMasked: /[*\s]/.test(tokenAuth),
     credentialsIdentical: Boolean(authkey && tokenAuth && authkey === tokenAuth),
-    sendEndpoint: MSG91_SENDOTP_URL,
-    verifyEndpoint: MSG91_VERIFYOTP_URL
+    sendEndpoint: "https://control.msg91.com/api/v5/otp",
+    verifyEndpoint: "https://control.msg91.com/api/v5/otp/verify"
   };
 }
 
@@ -88,12 +94,12 @@ function msg91Headers(extraHeaders = {}) {
   };
 }
 
-async function requestJson(url, payload, extraHeaders = {}) {
+async function requestJson(url, payload, extraHeaders = {}, method = "POST") {
   const response = await fetch(url, {
-    method: "POST",
+    method,
     signal: AbortSignal.timeout(8000),
     headers: msg91Headers(extraHeaders),
-    body: JSON.stringify(payload)
+    body: method === "GET" ? undefined : JSON.stringify(payload)
   });
   const text = await response.text();
   let json = {};
@@ -129,47 +135,56 @@ function providerRequestId(payload) {
   );
 }
 
-function providerRejectReason(errors = []) {
-  for (const item of errors) {
-    const message = item?.message || item?.error || item?.description || item?.data?.message || item?.data?.error;
-    if (message) {
-      return String(message);
-    }
+function templateUrl(path, parameters) {
+  const url = new URL("https://control.msg91.com/api/v5/" + path);
+  for (const [key, value] of Object.entries(parameters)) {
+    url.searchParams.set(key, String(value));
   }
-  return "MSG91 rejected the OTP request";
+  return url;
 }
 
 async function sendProviderOtp(phone) {
-  const widgetId = msg91WidgetId();
-  const tokenAuth = msg91TokenAuth();
-  const authkey = msg91Authkey();
-  const usingWidgetToken = Boolean(tokenAuth);
-  const credential = tokenAuth || authkey;
-  const payload = { widgetId, identifier: `91${phone}` };
-  const headers = usingWidgetToken ? { token: credential } : { authkey: credential };
-  const errors = [];
-
-  try {
-    const result = await requestJson(MSG91_SENDOTP_URL, payload, headers);
-    if (providerAccepted(result)) {
-      return result;
-    }
-    errors.push(result);
-  } catch (error) {
-    errors.push(error.details || { message: error.message, statusCode: error.statusCode });
-  }
-
-  console.warn("MSG91 OTP send rejected", {
-    phone: maskedPhone(phone),
-    widgetId: widgetId ? `${widgetId.slice(0, 4)}...${widgetId.slice(-4)}` : "missing",
-    endpoint: MSG91_SENDOTP_URL,
-    errors
+  const url = templateUrl("otp", {
+    template_id: msg91TemplateId(),
+    mobile: `91${phone}`,
+    otp_length: 6,
+    otp_expiry: Math.ceil(OTP_TTL_SECONDS / 60)
   });
-  const reason = providerRejectReason(errors);
-  const error = new Error(reason);
+  try {
+    const result = await requestJson(url, {}, { authkey: msg91Authkey() });
+    if (result.type === "success") return result;
+  } catch (_) {
+    // Provider bodies and URLs can contain credentials or customer information.
+  }
+  const error = new Error("OTP delivery failed");
   error.publicMessage = "Unable to send OTP right now. Please try again later.";
   error.statusCode = 503;
   throw error;
+}
+
+async function verifyTemplateOtp(challenge, otp) {
+  let result;
+  try {
+    result = await requestJson(
+      templateUrl("otp/verify", { mobile: `91${challenge.phone}`, otp }),
+      undefined,
+      { authkey: msg91Authkey() },
+      "GET"
+    );
+  } catch (_) {
+    const error = new Error("OTP verification provider unavailable");
+    error.statusCode = 503;
+    error.publicMessage = "Unable to verify OTP right now. Please try again.";
+    throw error;
+  }
+  if (result.type !== "success") return false;
+  // Claim successful verification once even when two verify requests overlap.
+  const consumed = await OtpChallenge.findOneAndUpdate(
+    { _id: challenge.id, consumedAt: null, expiresAt: { $gt: new Date() } },
+    { $set: { consumedAt: new Date() } },
+    { new: true }
+  );
+  return Boolean(consumed);
 }
 
 async function verifyProviderOtp(challenge, otp) {
@@ -222,9 +237,19 @@ async function firebaseCustomTokenForPhone(phone, role) {
   return { uid: firebaseUser.uid, customToken: token };
 }
 
+function loginRole(input) {
+  const role = input.role || "user";
+  if (!["user", "partner"].includes(role) || (input.purpose && input.purpose !== "login")) {
+    const error = new Error("Invalid login request");
+    error.statusCode = 400;
+    throw error;
+  }
+  return role;
+}
+
 async function sendOtp(input = {}) {
   const phone = normalizeIndianPhone(input.phone);
-  const role = input.role || "user";
+  const role = loginRole(input);
   const reviewPhoneDigits = String(process.env.APP_REVIEW_PHONE || "").replace(/\D/g, "");
   const configuredReviewPhone = reviewPhoneDigits.length > 10 && reviewPhoneDigits.startsWith("91")
     ? reviewPhoneDigits.slice(2)
@@ -242,7 +267,7 @@ async function sendOtp(input = {}) {
   if (isReviewAccount) {
     provider = "app_review";
   } else if (msg91Configured()) {
-    provider = "msg91";
+    provider = "msg91_template";
     providerPayload = await sendProviderOtp(phone);
     requestId = providerRequestId(providerPayload);
   } else if (!localFallbackAllowed()) {
@@ -270,6 +295,7 @@ async function sendOtp(input = {}) {
   return {
     requestId: challenge.id,
     expiresInSeconds: OTP_TTL_SECONDS,
+    expiresIn: OTP_TTL_SECONDS,
     issuedAtMillis: issuedAt.getTime(),
     expiresAtMillis: expiresAt.getTime(),
     provider
@@ -279,7 +305,7 @@ async function sendOtp(input = {}) {
 async function verifyOtp(input = {}) {
   const phone = normalizeIndianPhone(input.phone);
   const otp = String(input.otp || "").trim();
-  const role = input.role || "user";
+  const role = loginRole(input);
   if (!/^\d{4,8}$/.test(otp)) {
     const error = new Error("Valid OTP is required");
     error.statusCode = 400;
@@ -310,10 +336,26 @@ async function verifyOtp(input = {}) {
   }
 
   let verified = false;
-  if (challenge.provider === "msg91") {
-    challenge.attempts += 1;
-    await challenge.save();
-    verified = await verifyProviderOtp(challenge, otp);
+  if (challenge.provider === "msg91" || challenge.provider === "msg91_template") {
+    if (challenge.provider === "msg91_template") {
+      const reserved = await OtpChallenge.findOneAndUpdate(
+        { _id: challenge.id, consumedAt: null, expiresAt: { $gt: new Date() },
+          attempts: { $lt: challenge.maxAttempts } },
+        { $inc: { attempts: 1 } },
+        { new: true }
+      );
+      if (!reserved) {
+        const error = new Error("OTP expired or invalid");
+        error.statusCode = 400;
+        throw error;
+      }
+    } else {
+      challenge.attempts += 1;
+      await challenge.save();
+    }
+    verified = challenge.provider === "msg91_template"
+      ? await verifyTemplateOtp(challenge, otp)
+      : await verifyProviderOtp(challenge, otp);
   } else {
     verified = await challenge.verifyOtp(otp);
   }
