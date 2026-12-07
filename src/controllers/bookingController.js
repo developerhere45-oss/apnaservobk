@@ -1266,7 +1266,7 @@ async function createBooking(req, res, next) {
 
 async function listUserBookings(req, res, next) {
   try {
-    const user = await User.findOne({ firebaseUid: req.auth.uid });
+    const user = await User.findOne({ firebaseUid: req.auth.uid }).select("_id phoneHash emailHash").lean();
     if (!user) return res.json({ bookings: [] });
     const identityFilters = [];
     if (user.phoneHash) identityFilters.push({ phoneHash: user.phoneHash });
