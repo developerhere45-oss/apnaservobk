@@ -6,13 +6,10 @@ const configuredOtpTtl = Number(process.env.OTP_TTL_SECONDS || 300);
 const OTP_TTL_SECONDS = Number.isFinite(configuredOtpTtl)
   ? Math.min(600, Math.max(120, Math.round(configuredOtpTtl)))
   : 300;
-function msg91Endpoint(name, fallback) {
-  const configured = String(process.env[name] || fallback).trim();
-  return configured.replace("https://control.msg91.com/", "https://api.msg91.com/");
-}
-
-const MSG91_SENDOTP_URL = msg91Endpoint("MSG91_SENDOTP_URL", "https://api.msg91.com/api/v5/widget/sendOtp");
-const MSG91_VERIFYOTP_URL = msg91Endpoint("MSG91_VERIFYOTP_URL", "https://api.msg91.com/api/v5/widget/verifyOtp");
+// Widget endpoints are distinct from template SendOTP. Ignore old URL overrides
+// that may point to the other product after a provider migration.
+const MSG91_SENDOTP_URL = "https://api.msg91.com/api/v5/widget/sendOtp";
+const MSG91_VERIFYOTP_URL = "https://api.msg91.com/api/v5/widget/verifyOtp";
 
 function normalizeIndianPhone(phone) {
   const digits = String(phone || "").replace(/\D/g, "");
@@ -50,8 +47,14 @@ function msg91TemplateId() {
   return String(process.env.MSG91_TEMPLATE_ID || "").trim();
 }
 
+function msg91Provider() {
+  if (msg91WidgetId() && (msg91TokenAuth() || msg91Authkey())) return "msg91";
+  if (msg91TemplateId() && msg91Authkey()) return "msg91_template";
+  return null;
+}
+
 function msg91Configured() {
-  return Boolean(msg91TemplateId() && msg91Authkey());
+  return Boolean(msg91Provider());
 }
 
 function otpStatus() {
@@ -60,7 +63,7 @@ function otpStatus() {
   const widgetId = msg91WidgetId();
   return {
     configured: msg91Configured(),
-    provider: "msg91_template",
+    provider: msg91Provider(),
     templateIdPresent: Boolean(msg91TemplateId()),
     authkeyPresent: Boolean(authkey),
     tokenAuthPresent: Boolean(tokenAuth),
@@ -72,18 +75,13 @@ function otpStatus() {
     tokenAuthLength: tokenAuth.length,
     tokenAuthLooksMasked: /[*\s]/.test(tokenAuth),
     credentialsIdentical: Boolean(authkey && tokenAuth && authkey === tokenAuth),
-    sendEndpoint: "https://control.msg91.com/api/v5/otp",
-    verifyEndpoint: "https://control.msg91.com/api/v5/otp/verify"
+    sendEndpoint: msg91Provider() === "msg91" ? MSG91_SENDOTP_URL : "https://control.msg91.com/api/v5/otp",
+    verifyEndpoint: msg91Provider() === "msg91" ? MSG91_VERIFYOTP_URL : "https://control.msg91.com/api/v5/otp/verify"
   };
 }
 
 function localFallbackAllowed() {
   return process.env.NODE_ENV !== "production" && process.env.OTP_ALLOW_LOCAL_FALLBACK === "true";
-}
-
-function maskedPhone(phone) {
-  const value = String(phone || "");
-  return value.length > 4 ? `${value.slice(0, 2)}******${value.slice(-4)}` : "hidden";
 }
 
 function msg91Headers(extraHeaders = {}) {
@@ -117,11 +115,6 @@ async function requestJson(url, payload, extraHeaders = {}, method = "POST") {
   return json;
 }
 
-function providerAccepted(payload) {
-  const status = String(payload.type || payload.status || payload.message || "").toLowerCase();
-  return payload.success === true || payload.code === 200 || status.includes("success") || status.includes("sent") || status.includes("verified");
-}
-
 function providerRequestId(payload) {
   return String(
     payload.request_id ||
@@ -143,7 +136,7 @@ function templateUrl(path, parameters) {
   return url;
 }
 
-async function sendProviderOtp(phone) {
+async function sendTemplateOtp(phone) {
   const url = templateUrl("otp", {
     template_id: msg91TemplateId(),
     mobile: `91${phone}`,
@@ -187,29 +180,46 @@ async function verifyTemplateOtp(challenge, otp) {
   return Boolean(consumed);
 }
 
-async function verifyProviderOtp(challenge, otp) {
+function widgetRequest(payload) {
   const tokenAuth = msg91TokenAuth();
-  const authkey = msg91Authkey();
-  const credential = tokenAuth || authkey;
-  const headers = tokenAuth ? { token: credential } : { authkey: credential };
+  return {
+    payload: { widgetId: msg91WidgetId(), ...payload, ...(tokenAuth ? { tokenAuth } : {}) },
+    headers: tokenAuth ? {} : { authkey: msg91Authkey() }
+  };
+}
+
+async function sendWidgetOtp(phone) {
+  const request = widgetRequest({ identifier: `91${phone}` });
   try {
-    const result = await requestJson(
-      MSG91_VERIFYOTP_URL,
-      { widgetId: msg91WidgetId(), reqId: challenge.providerRequestId, otp },
-      headers
-    );
-    if (providerAccepted(result)) {
-      challenge.consumedAt = new Date();
-      await challenge.save();
-      return true;
-    }
-  } catch (error) {
-    console.warn("MSG91 OTP verify rejected", {
-      phone: maskedPhone(challenge.phone),
-      reason: error.message
-    });
+    const result = await requestJson(MSG91_SENDOTP_URL, request.payload, request.headers);
+    if (result.type === "success" && providerRequestId(result)) return result;
+  } catch (_) {
+    // Keep provider responses and credentials out of client errors and logs.
   }
-  return false;
+  const error = new Error("OTP delivery failed");
+  error.statusCode = 503;
+  error.publicMessage = "Unable to send OTP right now. Please try again later.";
+  throw error;
+}
+
+async function verifyProviderOtp(challenge, otp) {
+  const request = widgetRequest({ reqId: challenge.providerRequestId, otp });
+  let result;
+  try {
+    result = await requestJson(MSG91_VERIFYOTP_URL, request.payload, request.headers);
+  } catch (_) {
+    const error = new Error("OTP verification provider unavailable");
+    error.statusCode = 503;
+    error.publicMessage = "Unable to verify OTP right now. Please try again.";
+    throw error;
+  }
+  if (result.type !== "success") return false;
+  const consumed = await OtpChallenge.findOneAndUpdate(
+    { _id: challenge.id, consumedAt: null, expiresAt: { $gt: new Date() } },
+    { $set: { consumedAt: new Date() } },
+    { new: true }
+  );
+  return Boolean(consumed);
 }
 
 async function firebaseCustomTokenForPhone(phone, role) {
@@ -267,8 +277,10 @@ async function sendOtp(input = {}) {
   if (isReviewAccount) {
     provider = "app_review";
   } else if (msg91Configured()) {
-    provider = "msg91_template";
-    providerPayload = await sendProviderOtp(phone);
+    provider = msg91Provider();
+    providerPayload = provider === "msg91"
+      ? await sendWidgetOtp(phone)
+      : await sendTemplateOtp(phone);
     requestId = providerRequestId(providerPayload);
   } else if (!localFallbackAllowed()) {
     const error = new Error("OTP provider is not configured");
@@ -337,21 +349,16 @@ async function verifyOtp(input = {}) {
 
   let verified = false;
   if (challenge.provider === "msg91" || challenge.provider === "msg91_template") {
-    if (challenge.provider === "msg91_template") {
-      const reserved = await OtpChallenge.findOneAndUpdate(
-        { _id: challenge.id, consumedAt: null, expiresAt: { $gt: new Date() },
-          attempts: { $lt: challenge.maxAttempts } },
-        { $inc: { attempts: 1 } },
-        { new: true }
-      );
-      if (!reserved) {
-        const error = new Error("OTP expired or invalid");
-        error.statusCode = 400;
-        throw error;
-      }
-    } else {
-      challenge.attempts += 1;
-      await challenge.save();
+    const reserved = await OtpChallenge.findOneAndUpdate(
+      { _id: challenge.id, consumedAt: null, expiresAt: { $gt: new Date() },
+        attempts: { $lt: challenge.maxAttempts } },
+      { $inc: { attempts: 1 } },
+      { new: true }
+    );
+    if (!reserved) {
+      const error = new Error("OTP expired or invalid");
+      error.statusCode = 400;
+      throw error;
     }
     verified = challenge.provider === "msg91_template"
       ? await verifyTemplateOtp(challenge, otp)

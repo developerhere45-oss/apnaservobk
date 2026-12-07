@@ -78,8 +78,8 @@ for (const role of ["user", "partner"]) {
   });
 }
 
-test("missing template fails closed even with old widget configured", async () => {
-  const h = harness({ env: { MSG91_TEMPLATE_ID: "", MSG91_WIDGET_ID: "old-widget" } });
+test("missing template and widget fails closed", async () => {
+  const h = harness({ env: { MSG91_TEMPLATE_ID: "", MSG91_WIDGET_ID: "" } });
   await assert.rejects(h.service.sendOtp({ phone: "9876543210" }), e =>
     e.statusCode === 503 && !e.publicMessage.includes("MSG91"));
   assert.equal(h.calls.length, 0);
@@ -144,4 +144,53 @@ test("verification rejects provider errors and HTTP failures without a token", a
     assert.equal(h.challenge.consumedAt, null);
     assert.equal(h.challenge.attempts, 1);
   }
+});
+for (const role of ["user", "partner"]) {
+  for (const credential of ["authkey", "tokenAuth"]) {
+    test(role + " widget login with " + credential + " needs no template", async () => {
+      const h = harness({ env: { MSG91_TEMPLATE_ID: "", MSG91_WIDGET_ID: "active-widget",
+        MSG91_TOKEN_AUTH: credential === "tokenAuth" ? "widget-token" : "",
+        MSG91_SENDOTP_URL: "https://api.msg91.com/api/v5/otp",
+        MSG91_VERIFYOTP_URL: "https://api.msg91.com/api/v5/otp/verify" } });
+      assert.equal(h.service.otpStatus().configured, true);
+      assert.equal(h.service.otpStatus().provider, "msg91");
+      const sent = await h.service.sendOtp({ phone: "9876543210", role });
+      assert.equal(sent.provider, "msg91");
+      assert.equal(h.calls[0].url.pathname, "/api/v5/widget/sendOtp");
+      const body = JSON.parse(h.calls[0].body);
+      assert.equal(body.widgetId, "active-widget");
+      assert.equal(body.identifier, "919876543210");
+      if (credential === "tokenAuth") {
+        assert.equal(body.tokenAuth, "widget-token");
+        assert.equal(h.calls[0].headers.token, undefined);
+      } else {
+        assert.equal(h.calls[0].headers.authkey, "synthetic-key");
+      }
+      const input = { phone: "9876543210", role, requestId: sent.requestId, otp: "123456" };
+      const outcomes = await Promise.allSettled([h.service.verifyOtp(input), h.service.verifyOtp(input)]);
+      assert.equal(outcomes.filter(x => x.status === "fulfilled").length, 1);
+      assert.equal(h.tokenCount, 1);
+      assert.equal(h.calls[1].url.pathname, "/api/v5/widget/verifyOtp");
+      assert.equal(JSON.parse(h.calls[1].body).reqId, "provider-id");
+    });
+  }
+}
+
+test("widget request id from message is retained and error text cannot authenticate", async () => {
+  const options = { env: { MSG91_WIDGET_ID: "active-widget", MSG91_TEMPLATE_ID: "" },
+    reply: { type: "success", message: "widget-request-id" } };
+  const h = harness(options);
+  const sent = await h.service.sendOtp({ phone: "9876543210" });
+  assert.equal(h.challenge.providerRequestId, "widget-request-id");
+  options.reply = { type: "error", message: "OTP not verified successfully" };
+  await assert.rejects(h.service.verifyOtp({ phone: "9876543210",
+    requestId: sent.requestId, otp: "123456" }));
+  assert.equal(h.tokenCount, 0);
+  assert.equal(h.challenge.consumedAt, null);
+});
+
+test("configured widget takes precedence over a leftover template setting", async () => {
+  const h = harness({ env: { MSG91_WIDGET_ID: "active-widget" } });
+  await h.service.sendOtp({ phone: "9876543210" });
+  assert.equal(h.calls[0].url.pathname, "/api/v5/widget/sendOtp");
 });
