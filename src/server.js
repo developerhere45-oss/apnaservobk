@@ -81,6 +81,7 @@ app.use(cors({
 // before it crosses mobile networks so a large booking history cannot keep a
 // slow radio busy long enough for the realtime transport to be starved.
 app.use(compression({ threshold: 1024 }));
+app.use("/api/webhooks/whatsapp", require("./routes/whatsappRoutes"));
 app.use(express.json({ limit: "2mb" }));
 app.use(express.urlencoded({ extended: true }));
 app.use((req, res, next) => {
@@ -248,6 +249,7 @@ async function start() {
     }
   });
   startNotificationScheduler();
+  require("./utils/supportAutomationWorker").start();
   startKeepAlive();
   const port = Number(process.env.PORT || 5000);
   server.listen(port, "0.0.0.0", () => {

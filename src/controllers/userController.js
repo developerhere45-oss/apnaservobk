@@ -425,6 +425,7 @@ async function syncSupportTicket(req, res, next) {
         priority: supportPriority(body.message, body.priority),
         status: "open",
         source: "ai_support",
+        channel: body.category === "contact" ? "contact" : "app",
         complaint: body.message,
         aiSummary: body.aiSummary || `AI Support captured a ${supportCategory(body.message, body.category)} issue from ${user.name || "the customer"}.`,
         timeline: [{ event: "ticket_created", by: "ai_support", note: "Ticket synced from User App", at: now }],
@@ -468,7 +469,9 @@ async function syncSupportTicket(req, res, next) {
     // Android's released client already owns its bot turn. Only clients that
     // explicitly opt into the server bot receive an automatic reply, avoiding
     // duplicate Android messages while iOS migrates to backend-driven replies.
-    if (!duplicate && body.senderRole === "user" && body.serverBot) {
+    const automation = await require("../utils/automationSettings").settings();
+    if (body.senderRole === "user" && body.serverBot) ticket.automationEnabled = true;
+    if (!duplicate && body.senderRole === "user" && body.serverBot && !(automation.enabled && automation.aiReplies)) {
       bot = await supportBotReply(body.message, body.platform);
       if (bot.enabled) {
         ticket.conversation.push({

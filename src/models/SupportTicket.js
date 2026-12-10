@@ -56,6 +56,15 @@ const adminNoteSchema = new mongoose.Schema(
 const supportTicketSchema = new mongoose.Schema(
   {
     ticketCode: { type: String, required: true, unique: true, index: true },
+    channel: { type: String, enum: ["app", "whatsapp", "contact"], default: "app", index: true },
+    whatsappId: { type: String, default: "", index: true },
+    lastInboundAt: { type: Date, default: null },
+    automationEnabled: { type: Boolean, default: false, index: true },
+    humanTakeover: { type: Boolean, default: false },
+    employeeId: { type: mongoose.Schema.Types.ObjectId, ref: "Employee", default: null, index: true },
+    automationLockUntil: { type: Date, default: null },
+    automationProcessedId: { type: String, default: "" },
+    automationError: { type: String, default: "" },
     userId: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null, index: true },
     partnerId: { type: mongoose.Schema.Types.ObjectId, ref: "Partner", default: null, index: true },
     bookingId: { type: mongoose.Schema.Types.ObjectId, ref: "Booking", default: null, index: true },

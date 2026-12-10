@@ -3251,6 +3251,7 @@ async function updateSupportTicket(req, res, next) {
     }
     const adminReply = String(body.adminReply || "").trim().slice(0, 3000);
     if (adminReply) {
+      ticket.humanTakeover = true;
       if (!ticket.assignedTo) {
         return res.status(400).json({ message: "Assign this ticket to a support agent before replying" });
       }

@@ -9,6 +9,9 @@ router.post("/logout", auth.logout);
 
 router.use(authEmployee);
 router.get("/me", auth.employeeMe);
+const automation = require("../controllers/aiAutomationController");
+router.get("/support-inbox", requirePermission("handleChats"), automation.tickets);
+router.post("/support-inbox", requirePermission("handleChats"), automation.ticketAction);
 router.patch("/change-password", auth.changeEmployeePassword);
 router.get("/dashboard", requirePermission("viewDashboard"), controller.dashboard);
 
