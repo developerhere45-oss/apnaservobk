@@ -18,7 +18,7 @@ const DEFAULT_CONFIG = Object.freeze({
   },
   home: { sections: [] },
   forms: {},
-  booking: { enabled: true, maxActiveBookings: 10, minimumNoticeMinutes: 0, cancellationEnabled: true, operatingHours: { enabled: true, timezone: "Asia/Kolkata", opensAtHour: 7, closesAtHour: 20, closedMessage: "We are available from 7:00 AM to 8:00 PM." } },
+  booking: { enabled: true, maxActiveBookings: 10, minimumNoticeMinutes: 0, cancellationEnabled: true, operatingHours: { enabled: true, timezone: "Asia/Kolkata", opensAtHour: 7, closesAtHour: 18, closedMessage: "We are available from 7:00 AM to 6:00 PM." } },
   support: { enabled: true, welcomeMessage: "Namaste! How can I help you today?", fallbackReply: "Thank you for explaining the issue. I’ve created a support ticket and shared your message with our team. Please send your booking ID and any relevant details so we can assist you faster.", typingDelayMs: 1400, intents: [] },
   partnerHome: { sections: [] },
   navigation: [],
@@ -110,18 +110,22 @@ function normalizeConfig(value) {
   }]));
   const requestedHours = source.booking?.operatingHours || {};
   const requestedOpen = Math.trunc(boundedNumber(requestedHours.opensAtHour, 7, 0, 23));
-  const requestedClose = Math.trunc(boundedNumber(requestedHours.closesAtHour, 20, 1, 24));
+  const configuredClose = Math.trunc(boundedNumber(requestedHours.closesAtHour, 18, 1, 24));
+  const previousDefaultHours = requestedOpen === 7 && configuredClose === 20;
+  const requestedClose = previousDefaultHours ? 18 : configuredClose;
+  const configuredMessage = cleanText(requestedHours.closedMessage, 200)
+    .replace("7:00 AM to 8:00 PM", "7:00 AM to 6:00 PM");
   output.booking = {
     enabled: source.booking?.enabled !== false,
     maxActiveBookings: boundedNumber(source.booking?.maxActiveBookings, 10, 1, 100),
     minimumNoticeMinutes: boundedNumber(source.booking?.minimumNoticeMinutes, 0, 0, 10080),
     cancellationEnabled: source.booking?.cancellationEnabled !== false,
     operatingHours: {
-      enabled: requestedHours.enabled !== false,
+      enabled: previousDefaultHours || requestedHours.enabled !== false,
       timezone: "Asia/Kolkata",
       opensAtHour: requestedOpen < requestedClose ? requestedOpen : 7,
-      closesAtHour: requestedOpen < requestedClose ? requestedClose : 20,
-      closedMessage: cleanText(requestedHours.closedMessage, 200) || "We are available from 7:00 AM to 8:00 PM.",
+      closesAtHour: requestedOpen < requestedClose ? requestedClose : 18,
+      closedMessage: configuredMessage || "We are available from 7:00 AM to 6:00 PM.",
     },
   };
   output.support = {
@@ -193,16 +197,13 @@ function normalizedPlatform(platform) { return String(platform || "android").toL
 async function getPublishedConfig({ force = false, app = "customer", platform = "android" } = {}) {
   const target = normalizedApp(app);
   const targetPlatform = normalizedPlatform(platform);
-  const ignoreHours = target === "customer" && targetPlatform === "android"
-    && Date.now() < Date.parse(process.env.ANDROID_BOOKING_HOURS_OVERRIDE_UNTIL || "");
   const cacheKey = `${target}:${targetPlatform}`;
   const cached = cache.get(cacheKey);
-  if (!force && cached && cached.ignoreHours === ignoreHours && Date.now() - cached.at < CONFIG_CACHE_TTL_MS) return cached.value;
+  if (!force && cached && Date.now() - cached.at < CONFIG_CACHE_TTL_MS) return cached.value;
   const key = target === "customer" && targetPlatform === "ios" ? "customer-ios-app" : `${target}-app`;
   const document = await AppControlConfig.findOne({ key }).lean();
   const value = { config: normalizeConfig(document?.published), version: Number(document?.version || 0), publishedAt: document?.publishedAt || null, updatedAt: document?.updatedAt || null };
-  if (ignoreHours) value.config.booking.operatingHours.enabled = false;
-  cache.set(cacheKey, { at: Date.now(), value, ignoreHours });
+  cache.set(cacheKey, { at: Date.now(), value });
   return value;
 }
 
@@ -226,10 +227,10 @@ function bookingAvailability(config, _body, now = new Date()) {
   const hours = config?.booking?.operatingHours;
   if (hours?.enabled !== false) {
     const opensAtHour = Number(hours?.opensAtHour ?? 7);
-    const closesAtHour = Number(hours?.closesAtHour ?? 20);
+    const closesAtHour = Number(hours?.closesAtHour ?? 18);
     const currentHour = hourInTimezone(now, hours?.timezone || "Asia/Kolkata");
     if (!Number.isFinite(currentHour) || currentHour < opensAtHour || currentHour >= closesAtHour) {
-      return { allowed: false, httpStatus: 409, code: "OUTSIDE_BOOKING_HOURS", message: hours?.closedMessage || "We are available from 7:00 AM to 8:00 PM." };
+      return { allowed: false, httpStatus: 409, code: "OUTSIDE_BOOKING_HOURS", message: hours?.closedMessage || "We are available from 7:00 AM to 6:00 PM." };
     }
   }
   return { allowed: true };
