@@ -193,13 +193,16 @@ function normalizedPlatform(platform) { return String(platform || "android").toL
 async function getPublishedConfig({ force = false, app = "customer", platform = "android" } = {}) {
   const target = normalizedApp(app);
   const targetPlatform = normalizedPlatform(platform);
+  const ignoreHours = target === "customer" && targetPlatform === "android"
+    && Date.now() < Date.parse(process.env.ANDROID_BOOKING_HOURS_OVERRIDE_UNTIL || "");
   const cacheKey = `${target}:${targetPlatform}`;
   const cached = cache.get(cacheKey);
-  if (!force && cached && Date.now() - cached.at < CONFIG_CACHE_TTL_MS) return cached.value;
+  if (!force && cached && cached.ignoreHours === ignoreHours && Date.now() - cached.at < CONFIG_CACHE_TTL_MS) return cached.value;
   const key = target === "customer" && targetPlatform === "ios" ? "customer-ios-app" : `${target}-app`;
   const document = await AppControlConfig.findOne({ key }).lean();
   const value = { config: normalizeConfig(document?.published), version: Number(document?.version || 0), publishedAt: document?.publishedAt || null, updatedAt: document?.updatedAt || null };
-  cache.set(cacheKey, { at: Date.now(), value });
+  if (ignoreHours) value.config.booking.operatingHours.enabled = false;
+  cache.set(cacheKey, { at: Date.now(), value, ignoreHours });
   return value;
 }
 
