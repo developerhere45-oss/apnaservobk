@@ -322,6 +322,7 @@ function serializeBookingHistory(booking, payments = [], messages = [], availabi
   const proposedServiceCost = finalServiceCost > 0 ? 0 : money(booking.quoteAmount);
   const estimatedServiceCost = money(booking.price);
   return {
+    manualFulfillment: Boolean(booking.manualFulfillment),
     id: id(booking._id),
     bookingId: booking.bookingId || booking.publicId || booking.bookingCode || "",
     serviceCategory: booking.serviceCategory || "",
@@ -1042,6 +1043,12 @@ async function smartAssignmentDashboard(req, res, next) {
 }
 
 async function forwardBookingToPartners({ booking, partners, reason = "Admin manual assignment", mode = "manual" }) {
+  if (booking.manualFulfillment || process.env.PAUSE_PARTNER_DISPATCH === "true") {
+    const error = new Error("Partner dispatch is paused for this booking");
+    error.status = 409;
+    throw error;
+  }
+
   const now = new Date();
   const partnerIds = [...new Set(partners.map((partner) => id(partner._id)).filter(Boolean))];
   if (!partnerIds.length) {

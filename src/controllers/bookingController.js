@@ -730,7 +730,12 @@ async function recordPartnerRequestDeliveryResults(bookingId, requests, results 
   }
 }
 
+function partnerDispatchPaused(booking) {
+  return booking.manualFulfillment || process.env.PAUSE_PARTNER_DISPATCH === "true";
+}
+
 async function dispatchBookingToPartners(booking, category, lat, lng) {
+  if (partnerDispatchPaused(booking)) return [];
   let match = { partners: [], radiusKm: 0, mode: "" };
   try {
     const preferredCode = String(booking.requestedPartnerPublicId || "").trim();
@@ -894,7 +899,7 @@ async function dispatchBookingToPartners(booking, category, lat, lng) {
 
 function queueBookingDispatch(booking, category, lat, lng) {
   const bookingId = booking?._id;
-  if (!bookingId) return;
+  if (!bookingId || partnerDispatchPaused(booking)) return;
   setImmediate(async () => {
     try {
       const current = await Booking.findById(bookingId);
@@ -914,6 +919,7 @@ async function recoverRecentUndispatchedBookings(partner, categories) {
   const candidates = await Booking.find({
     partnerId: null,
     requestedPartners: { $size: 0 },
+    manualFulfillment: { $ne: true },
     status: { $in: dispatchableBookingStatuses() },
     serviceCategory: { $in: categories }
   }).sort({ createdAt: -1 }).limit(10);
@@ -1143,7 +1149,7 @@ async function createBooking(req, res, next) {
       return res.status(200).json({
         booking: serializeBooking(existingBooking),
         matchedPartners: existingBooking.requestedPartners?.length || 0,
-        dispatchQueued: dispatchableBookingStatuses().includes(existingBooking.status)
+        dispatchQueued: !partnerDispatchPaused(existingBooking) && dispatchableBookingStatuses().includes(existingBooking.status)
           && !existingBooking.requestedPartners?.length && !existingBooking.partnerId,
         idempotent: true
       });
@@ -1191,6 +1197,7 @@ async function createBooking(req, res, next) {
         // Reaching this write means authentication, payload, service-area,
         // availability and customer verification have all succeeded. Persist
         // confirmation before any partner-side request is allowed to exist.
+        manualFulfillment: process.env.PAUSE_PARTNER_DISPATCH === "true",
         status: "confirmed",
         requestExpiresAt: null,
         emergency,
@@ -1228,7 +1235,7 @@ async function createBooking(req, res, next) {
           return res.status(200).json({
             booking: serializeBooking(duplicate),
             matchedPartners: duplicate.requestedPartners?.length || 0,
-            dispatchQueued: dispatchableBookingStatuses().includes(duplicate.status)
+            dispatchQueued: !partnerDispatchPaused(duplicate) && dispatchableBookingStatuses().includes(duplicate.status)
               && !duplicate.requestedPartners?.length && !duplicate.partnerId,
             idempotent: true
           });
@@ -1249,7 +1256,7 @@ async function createBooking(req, res, next) {
       dispatchLat,
       dispatchLng
     );
-    const dispatchedBooking = await Booking.findById(booking._id);
+    const dispatchedBooking = booking.manualFulfillment ? booking : await Booking.findById(booking._id);
     User.findByIdAndUpdate(user._id, { $set: { lastBookingAt: new Date() } }).catch((error) => {
       console.error("Failed to update user last booking time", { userId: String(user._id), message: error.message });
     });
@@ -2932,7 +2939,37 @@ async function getServiceChecklist(req, res, next) {
   }
 }
 
+const manualProgressSchema = z.discriminatedUnion("status", [
+  z.object({ status: z.literal("on_the_way") }),
+  z.object({ status: z.literal("arrived") }),
+  z.object({ status: z.literal("completed"), finalAmount: z.number().int().min(0).max(1000000), paid: z.boolean() })
+]);
+
+async function updateManualProgress(req, res, next) {
+  try {
+    const body = manualProgressSchema.parse(req.body);
+    const previous = { on_the_way: ["confirmed"], arrived: ["on_the_way"], completed: ["arrived", "completed"] };
+    const update = { status: body.status };
+    if (body.status === "completed") {
+      update.finalAmount = body.finalAmount;
+      update.paymentStatus = body.paid ? "paid" : "pending";
+      update.manualInvoiceIssuedAt = new Date();
+    }
+    const booking = await Booking.findOneAndUpdate(
+      { ...bookingIdFilter(req.params.bookingId), manualFulfillment: true, status: { $in: previous[body.status] } },
+      { $set: update, $push: { statusTimeline: { status: body.status, at: new Date(), by: "admin" } } },
+      { new: true, runValidators: true }
+    );
+    if (!booking) return res.status(409).json({ message: "Manual booking or valid next status required" });
+    emitBookingStatusUpdate(booking);
+    return res.json({ booking: serializeBooking(booking) });
+  } catch (error) {
+    return next(error);
+  }
+}
+
 module.exports = {
+  updateManualProgress,
   getBookingLaunchStatus,
   requestLaunchNotification,
   getServiceChecklist,

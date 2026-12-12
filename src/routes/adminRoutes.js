@@ -116,6 +116,7 @@ router.patch("/users/:userId", controller.updateUserAdminState);
 router.post("/partners", controller.createPartner);
 router.get("/partners/:partnerId", controller.partnerProfile);
 router.patch("/partners/:partnerId/documents/:documentId", controller.updatePartnerDocument);
+router.patch("/bookings/:bookingId/manual-progress", require("../controllers/bookingController").updateManualProgress);
 router.get("/bookings/:bookingId/timeline", controller.bookingTimelineDetails);
 router.patch("/bookings/:bookingId/location", controller.updateBookingLocation);
 router.get("/support-tickets", controller.listSupportTickets);

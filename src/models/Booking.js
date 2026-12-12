@@ -132,6 +132,8 @@ const bookingSchema = new mongoose.Schema(
     scheduledDate: { type: String, trim: true, default: "" },
     scheduledSlot: { type: String, trim: true, default: "" },
     requestedPartnerPublicId: { type: String, trim: true, default: "", index: true },
+    manualFulfillment: { type: Boolean, default: false },
+    manualInvoiceIssuedAt: Date,
     finalAmount: { type: Number, default: 0 },
     grossAmount: { type: Number, default: 0 },
     discount: {
