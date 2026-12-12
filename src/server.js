@@ -27,6 +27,7 @@ const otpRoutes = require("./routes/otpRoutes");
 const publicInfoRoutes = require("./routes/publicInfoRoutes");
 const { initBookingSocket } = require("./sockets/bookingSocket");
 const { startNotificationScheduler } = require("./utils/notificationScheduler");
+const { startPromotionScheduler } = require("./utils/promotionScheduler");
 const { startPartnerRequestExpiryScheduler } = require("./utils/bookingRequestExpiry");
 const { emitAdminEvent, emitPartnerEvent } = require("./sockets/bookingSocket");
 const cache = require("./config/cache");
@@ -249,6 +250,7 @@ async function start() {
     }
   });
   startNotificationScheduler();
+  startPromotionScheduler();
   require("./utils/supportAutomationWorker").start();
   startKeepAlive();
   const port = Number(process.env.PORT || 5000);

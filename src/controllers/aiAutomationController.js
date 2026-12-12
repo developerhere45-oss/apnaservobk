@@ -13,7 +13,11 @@ exports.status = async (req, res, next) => {
 };
 const settingsSchema = z.object({
   enabled: z.boolean(), aiReplies: z.boolean(), assignEmployees: z.boolean(), notifications: z.boolean(), whatsapp: z.boolean(),
-  language: z.enum(["English", "Hindi", "Assamese", "Hinglish"]), knowledge: z.string().max(6000), maxEmployeeTickets: z.number().int().min(1).max(200)
+  language: z.enum(["English", "Hindi", "Assamese", "Hinglish"]), knowledge: z.string().max(6000), maxEmployeeTickets: z.number().int().min(1).max(200),
+  promotionsEnabled: z.boolean().default(false), promotionStartHour: z.number().int().min(0).max(23).default(7),
+  promotionEndHour: z.number().int().min(1).max(24).default(18), promotionTimezone: z.string().trim().min(1).max(64).default("Asia/Kolkata"),
+  promotionIntervalHours: z.number().int().min(1).max(12).default(3), promotionService: z.string().trim().min(1).max(40).default("plumbing"),
+  promotionTitle: z.string().trim().min(1).max(100).default("ApnaServo service alert")
 }).strict();
 exports.configure = async (req, res, next) => {
   try {
