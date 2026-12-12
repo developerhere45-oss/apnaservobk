@@ -731,7 +731,7 @@ async function recordPartnerRequestDeliveryResults(bookingId, requests, results 
 }
 
 function partnerDispatchPaused(booking) {
-  return booking.manualFulfillment || process.env.PAUSE_PARTNER_DISPATCH === "true";
+  return booking?.manualFulfillment || process.env.PAUSE_PARTNER_DISPATCH === "true";
 }
 
 async function dispatchBookingToPartners(booking, category, lat, lng) {
@@ -1305,12 +1305,14 @@ async function listPartnerBookings(req, res, next) {
     // partner's Android GPS/socket heartbeat was temporarily unavailable.
     // Partner apps poll this endpoint, so a still-valid request is repaired
     // immediately without requiring an offline/online toggle.
-    setImmediate(() => recoverRecentUndispatchedBookings(partner, categories).catch((error) => {
-      console.warn("partner_booking_recovery_failed", {
-        partnerId: String(partner._id),
-        message: error.message
-      });
-    }));
+    if (!partnerDispatchPaused() && canViewOpenJobs && categories.length) {
+      setImmediate(() => recoverRecentUndispatchedBookings(partner, categories).catch((error) => {
+        console.warn("partner_booking_recovery_failed", {
+          partnerId: String(partner._id),
+          message: error.message
+        });
+      }));
+    }
     const companyServiceFilter = partner.businessType === "laundry"
       ? { serviceCategory: { $in: categories } }
       : {};
@@ -2942,13 +2944,19 @@ async function getServiceChecklist(req, res, next) {
 const manualProgressSchema = z.discriminatedUnion("status", [
   z.object({ status: z.literal("on_the_way") }),
   z.object({ status: z.literal("arrived") }),
+  z.object({ status: z.literal("cancelled") }),
   z.object({ status: z.literal("completed"), finalAmount: z.number().int().min(0).max(1000000), paid: z.boolean() })
 ]);
 
 async function updateManualProgress(req, res, next) {
   try {
     const body = manualProgressSchema.parse(req.body);
-    const previous = { on_the_way: ["confirmed"], arrived: ["on_the_way"], completed: ["arrived", "completed"] };
+    const previous = {
+      on_the_way: ["confirmed"],
+      arrived: ["on_the_way"],
+      completed: ["arrived", "completed"],
+      cancelled: ["confirmed", "on_the_way", "arrived", "cancelled"]
+    };
     const update = { status: body.status };
     if (body.status === "completed") {
       update.finalAmount = body.finalAmount;
