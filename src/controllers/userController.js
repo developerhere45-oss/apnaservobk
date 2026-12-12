@@ -497,7 +497,10 @@ async function syncSupportTicket(req, res, next) {
       userId: String(user._id),
       userName: user.name,
       status: ticket.status,
-      priority: ticket.priority
+      priority: ticket.priority,
+      customerMessage: body.senderRole === "user" && !duplicate,
+      messageId: body.clientMessageId || now.toISOString(),
+      callbackRequested: body.senderRole === "user" && /\b(?:call me back|request a call|callback)\b/i.test(body.message)
     });
 
     return res.status(isNew ? 201 : 200).json({
