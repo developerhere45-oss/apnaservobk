@@ -9,6 +9,7 @@ async function main() {
   const name = process.env.SUPER_ADMIN_NAME || "ApnaServo Admin";
   const email = String(process.env.SUPER_ADMIN_EMAIL || process.env.ADMIN_EMAIL || "").toLowerCase().trim();
   const password = process.env.SUPER_ADMIN_PASSWORD || "";
+  const resetExistingPassword = process.argv.includes("--reset-password");
 
   if (!email || !password) {
     throw new Error("SUPER_ADMIN_EMAIL and SUPER_ADMIN_PASSWORD are required");
@@ -16,7 +17,14 @@ async function main() {
 
   const existing = await Admin.findOne({ email });
   if (existing) {
-    console.log(`Super admin already exists: ${email}`);
+    if (!resetExistingPassword) {
+      console.log(`Admin already exists: ${email}. Pass --reset-password to update its password.`);
+      return;
+    }
+
+    existing.passwordHash = await bcrypt.hash(password, 12);
+    await existing.save();
+    console.log(`Admin password updated: ${email}`);
     return;
   }
 

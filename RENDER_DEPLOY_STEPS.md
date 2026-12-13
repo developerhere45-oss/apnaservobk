@@ -92,6 +92,21 @@ node scripts/firebase-json-one-line.js "C:\path\to\firebase-service-account.json
 
 Copy the command output into `FIREBASE_SERVICE_ACCOUNT_JSON`. Never commit the service account file or JSON.
 
+## Reset an existing admin password
+
+Admin login checks the admin record in MongoDB. Setting `SUPER_ADMIN_PASSWORD` alone does not change an existing record. To reset it safely:
+
+1. In the **backend** Render service (`apnaservobk`), temporarily set `SUPER_ADMIN_EMAIL` to the admin account email and `SUPER_ADMIN_PASSWORD` to a new, unique password. Do not reuse a password exposed in a screenshot or chat.
+2. Wait until Render finishes applying the environment change.
+3. Open that backend service's **Shell** and run:
+
+   ```sh
+   npm run seed:admin -- --reset-password
+   ```
+
+4. The command updates only that account's password hash. It does not change its role or status. Then sign in to the admin website with the chosen email and new password.
+5. After successful sign-in, remove `SUPER_ADMIN_PASSWORD` from the backend service environment and save the change. The password hash remains in MongoDB.
+
 Optional integrations:
 
 ```text
