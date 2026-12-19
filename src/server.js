@@ -65,6 +65,17 @@ app.use(helmet({
     : false
 }));
 app.use(cdnFriendlyHeaders);
+const websitePartnerApplications = require("./controllers/websitePartnerApplicationController");
+const partnerApplicationPath = "/api/website/partner-applications";
+const partnerApplicationCors = cors({
+  origin: ["https://apnaservo.com", "https://www.apnaservo.com"],
+  methods: ["POST", "OPTIONS"],
+  allowedHeaders: ["Content-Type"]
+});
+app.options(partnerApplicationPath, partnerApplicationCors);
+app.post(partnerApplicationPath, partnerApplicationCors,
+  rateLimit({ windowMs: 15 * 60 * 1000, limit: 10, standardHeaders: "draft-7", legacyHeaders: false }),
+  express.json({ limit: "8kb" }), websitePartnerApplications.submit);
 app.use(cors({
   origin(origin, callback) {
     const allowed = allowedCorsOrigins();

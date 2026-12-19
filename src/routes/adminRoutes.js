@@ -42,6 +42,7 @@ router.post("/login", loginLimiter, roleAuth.loginAdmin);
 router.post("/logout", roleAuth.logout);
 router.get("/me", authAdminJwt, roleAuth.adminMe);
 router.patch("/change-password", authAdminJwt, roleAuth.changeAdminPassword);
+router.get("/website-partner-applications", authAdminJwt, require("../controllers/websitePartnerApplicationController").list);
 router.use(verifyAdminSecret);
 const aiAutomation = require("../controllers/aiAutomationController");
 router.get("/ai-automation/status", aiAutomation.status);
