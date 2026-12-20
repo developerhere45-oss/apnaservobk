@@ -31,14 +31,17 @@ exports.submit = async (req, res, next) => {
   }
 };
 
-exports.list = async (req, res, next) => {
+exports.preview = (req, res, next) => list(req, res, next, "profession experience createdAt");
+exports.list = (req, res, next) => list(req, res, next, "-submissionId -__v");
+
+async function list(req, res, next, projection) {
   const before = req.query.before;
   if (before !== undefined && (typeof before !== "string" || !/^[0-9a-f]{24}$/i.test(before))) {
     return res.status(400).json({ message: "Invalid page cursor." });
   }
   try {
     const rows = await Application.find(before ? { _id: { $lt: before } } : {})
-      .select("-submissionId -__v").sort({ _id: -1 }).limit(51).lean();
+      .select(projection).sort({ _id: -1 }).limit(51).lean();
     const items = rows.slice(0, 50);
     res.set("Cache-Control", "private, no-store");
     return res.json({ items, nextCursor: rows.length > 50 ? items.at(-1)._id : null });

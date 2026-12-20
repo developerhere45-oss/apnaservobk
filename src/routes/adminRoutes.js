@@ -44,6 +44,7 @@ router.get("/me", authAdminJwt, roleAuth.adminMe);
 router.patch("/change-password", authAdminJwt, roleAuth.changeAdminPassword);
 router.get("/website-partner-applications", authAdminJwt, require("../controllers/websitePartnerApplicationController").list);
 router.use(verifyAdminSecret);
+router.get("/website-partner-preview", require("../controllers/websitePartnerApplicationController").preview);
 router.get("/website-partner-summary", async (req, res, next) => {
   try {
     const applications = require("../models/WebsitePartnerApplication");
