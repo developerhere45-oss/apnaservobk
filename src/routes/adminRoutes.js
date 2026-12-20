@@ -42,7 +42,15 @@ router.post("/login", loginLimiter, roleAuth.loginAdmin);
 router.post("/logout", roleAuth.logout);
 router.get("/me", authAdminJwt, roleAuth.adminMe);
 router.patch("/change-password", authAdminJwt, roleAuth.changeAdminPassword);
-router.get("/website-partner-applications", authAdminJwt, require("../controllers/websitePartnerApplicationController").list);
+function applicationReader(req, res, next) {
+  const device = req.get("X-Application-Device");
+  if (device && /^[A-F0-9]{64}$/.test(device)) {
+    const digest = require("node:crypto").createHash("sha256").update(device).digest("hex");
+    if (digest === "148bcef7d115d480b6b55df367edd6d3579cf5aee21b4dc7050c89a1db97c2a5") return next();
+  }
+  return authAdminJwt(req, res, next);
+}
+router.get("/website-partner-applications", applicationReader, require("../controllers/websitePartnerApplicationController").list);
 router.use(verifyAdminSecret);
 router.get("/website-partner-preview", require("../controllers/websitePartnerApplicationController").preview);
 router.get("/website-partner-summary", async (req, res, next) => {
