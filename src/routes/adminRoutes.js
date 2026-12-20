@@ -44,6 +44,15 @@ router.get("/me", authAdminJwt, roleAuth.adminMe);
 router.patch("/change-password", authAdminJwt, roleAuth.changeAdminPassword);
 router.get("/website-partner-applications", authAdminJwt, require("../controllers/websitePartnerApplicationController").list);
 router.use(verifyAdminSecret);
+router.get("/website-partner-summary", async (req, res, next) => {
+  try {
+    const applications = require("../models/WebsitePartnerApplication");
+    const total = await applications.countDocuments({}).hint("_id_");
+    res.set("Cache-Control", "private, no-store").json({ total });
+  } catch (error) {
+    next(error);
+  }
+});
 const aiAutomation = require("../controllers/aiAutomationController");
 router.get("/ai-automation/status", aiAutomation.status);
 router.post("/ai-automation/draft", adminNotificationLimiter, aiAutomation.draft);
